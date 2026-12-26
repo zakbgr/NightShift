@@ -12,7 +12,7 @@ public class SpiritSeal : MonoBehaviour
     public float stunRange = 12f;
     public float stunDuration = 2.2f;
     public float banishDuration = 12f;
-    public float cooldownSeconds = 1.2f;
+    public float cooldownSeconds = 0.25f;
 
     [Header("References")]
     public GhostAI ghostAI;
@@ -84,21 +84,23 @@ public class SpiritSeal : MonoBehaviour
         if (NightShiftGameManager.Instance != null)
             NightShiftGameManager.Instance.TriggerScreenFlash(new Color(0.55f, 0.92f, 1f, 0.45f), 0.35f);
 
-        bool hitGhost = false;
-        if (ghostAI != null && ghostAI.IsCurrentlyActiveAndVisible)
+        int banishedCount = 0;
+        GhostAI[] allGhosts = FindObjectsByType<GhostAI>(FindObjectsSortMode.None);
+        foreach (GhostAI ghost in allGhosts)
         {
-            float dist = Vector3.Distance(transform.position, ghostAI.transform.position);
+            if (ghost == null || !ghost.IsCurrentlyActiveAndVisible) continue;
+            float dist = Vector3.Distance(transform.position, ghost.transform.position);
             if (dist <= stunRange)
             {
-                ghostAI.StunAndBanish(stunDuration, banishDuration);
-                hitGhost = true;
+                ghost.StunAndBanish(stunDuration, banishDuration);
+                banishedCount++;
             }
         }
 
         if (NightShiftGameManager.Instance != null)
         {
-            string msg = hitGhost
-                ? $"Spirit Seal banished the ghost! ({ChargesRemaining} left)"
+            string msg = banishedCount > 0
+                ? $"Spirit Seal banished {banishedCount} ghost(s)! ({ChargesRemaining} left)"
                 : $"Spirit Seal flashed — no spirit nearby. ({ChargesRemaining} left)";
             NightShiftGameManager.Instance.ShowTemporaryMessage(msg, 3.2f);
         }

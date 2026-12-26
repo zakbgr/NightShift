@@ -44,9 +44,9 @@ public class HorrorEventManager : MonoBehaviour
             SurgeAllLights(2.5f);
             PlayStinger(distantFootstepsClip != null ? distantFootstepsClip : horrorStingClip, 0.75f);
 
-            if (ghostWake != null) ghostWake.WakeNow();
-            if (ghostAI != null && scriptedGhostSpawns != null && scriptedGhostSpawns.Length > 1)
+            if (ghostAI != null && !ghostAI.IsDefeated && scriptedGhostSpawns != null && scriptedGhostSpawns.Length > 1)
             {
+                if (ghostWake != null) ghostWake.WakeNow();
                 // Ghost stalks at far end of corridor, vanishing if approached
                 ghostAI.ForceAppearAt(scriptedGhostSpawns[1].position, false, true);
             }
@@ -63,7 +63,7 @@ public class HorrorEventManager : MonoBehaviour
             }
 
             // Brief apparition behind the player
-            if (ghostAI != null)
+            if (ghostAI != null && !ghostAI.IsDefeated)
             {
                 if (ghostWake != null) ghostWake.WakeNow();
                 ghostAI.AppearBehindPlayer(4.2f);
@@ -76,7 +76,7 @@ public class HorrorEventManager : MonoBehaviour
             SetEmergencyLighting(new Color(0.85f, 0.18f, 0.18f));
             PlayStinger(horrorStingClip, 0.95f);
 
-            if (ghostAI != null && scriptedGhostSpawns != null && scriptedGhostSpawns.Length > 0)
+            if (ghostAI != null && !ghostAI.IsDefeated && scriptedGhostSpawns != null && scriptedGhostSpawns.Length > 0)
             {
                 if (ghostWake != null) ghostWake.WakeNow();
                 ghostAI.ForceAppearAt(scriptedGhostSpawns[0].position, true, false);

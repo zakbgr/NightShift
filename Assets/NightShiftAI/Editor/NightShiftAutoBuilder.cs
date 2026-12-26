@@ -407,6 +407,8 @@ public static class NightShiftAutoBuilder
         ai.breathingClip = NightShiftAudioGenerator.LoadClip("ghost_breathing.wav");
         ai.heartbeatClip = NightShiftAudioGenerator.LoadClip("heartbeat.wav");
         ai.jumpscareClip = NightShiftAudioGenerator.LoadClip("jumpscare.wav");
+        ai.flashlightReactionClip = NightShiftAudioGenerator.LoadClip("ghost_whisper.wav");
+        ai.defeatClip = NightShiftAudioGenerator.LoadClip("spirit_seal.wav");
         playerSeal.ghostAI = ai;
 
         GhostWake wake = ghost.AddComponent<GhostWake>();

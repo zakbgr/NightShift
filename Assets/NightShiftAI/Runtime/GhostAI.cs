@@ -3,7 +3,7 @@ using UnityEngine.AI;
 
 /// <summary>
 /// Supernatural hospital ghost AI with NavMesh patrol, sight/hearing chase,
-/// stalk/behind-player encounters, Spirit Seal stun/banish, and jumpscare trigger.
+/// stalk/behind-player encounters, Spirit Seal stun/banish, flashlight defeat, and jumpscare trigger.
 /// </summary>
 public class GhostAI : MonoBehaviour
 {
@@ -22,24 +22,39 @@ public class GhostAI : MonoBehaviour
     public float loseDistance = 17f;
     public float loseSightDuration = 5f;
 
+    [Header("Flashlight Defence")]
+    [Tooltip("Maximum distance at which the player's flashlight can affect the ghost.")]
+    public float flashlightDetectionRange = 12f;
+    [Tooltip("Half-angle (degrees) from the flashlight forward vector to count as a direct hit.")]
+    public float flashlightBeamAngle = 30f;
+    [Tooltip("Continuous seconds of flashlight exposure required to permanently defeat the ghost.")]
+    public float flashlightDefeatDuration = 3.0f;
+    [Tooltip("Rate per second at which exposure decays when the flashlight moves off the ghost.")]
+    public float flashlightRecoverRate = 0.75f;
+
     [Header("Audio")]
     public AudioSource audioSource;
     public AudioClip whisperClip;
     public AudioClip breathingClip;
     public AudioClip heartbeatClip;
     public AudioClip jumpscareClip;
+    public AudioClip flashlightReactionClip;
+    public AudioClip defeatClip;
 
     private NavMeshAgent agent;
     private SimpleFPSController playerController;
     private Renderer[] childRenderers;
     private Collider ghostCollider;
     private Vector3 visualBaseLocalPos;
+    private float baseGlowIntensity = 1.1f;
 
     private int patrolIndex;
     private bool chasing;
     private bool isVanished;
     private bool isStunned;
     private bool isStalkEncounter;
+    private bool isExposedToLight;
+    private bool isDefeated;
     private bool jumpscareTriggered;
 
     private float timeSinceSeen;
@@ -50,8 +65,11 @@ public class GhostAI : MonoBehaviour
     private float stunTimer;
     private float pendingBanishDuration;
     private float stalkTimer;
+    private float flashlightExposure;
+    private float reactionSoundCooldown;
 
-    public bool IsCurrentlyActiveAndVisible => enabled && !isVanished && !isStunned;
+    public bool IsDefeated => isDefeated;
+    public bool IsCurrentlyActiveAndVisible => enabled && !isDefeated && !isVanished && !isStunned;
 
     private void Awake()
     {
@@ -60,6 +78,7 @@ public class GhostAI : MonoBehaviour
         childRenderers = GetComponentsInChildren<Renderer>(true);
         if (audioSource == null) audioSource = GetComponent<AudioSource>();
         if (visualRoot != null) visualBaseLocalPos = visualRoot.localPosition;
+        if (ghostGlowLight != null) baseGlowIntensity = ghostGlowLight.intensity;
     }
 
     private void Start()
@@ -70,8 +89,12 @@ public class GhostAI : MonoBehaviour
 
     public void ForceAppearAt(Vector3 position, bool aggressiveHunt, bool stalkOnly = false)
     {
+        if (isDefeated) return;
+
         isVanished = false;
         isStunned = false;
+        isExposedToLight = false;
+        flashlightExposure = 0f;
         isStalkEncounter = stalkOnly;
         stalkTimer = stalkOnly ? 4.5f : 0f;
         reappearTimer = 0f;
@@ -100,7 +123,7 @@ public class GhostAI : MonoBehaviour
 
     public void AppearBehindPlayer(float distanceBehind = 4.2f)
     {
-        if (player == null) return;
+        if (isDefeated || player == null) return;
         Vector3 desired = player.position - player.forward * distanceBehind;
         if (NavMesh.SamplePosition(desired, out NavMeshHit hit, 2.5f, NavMesh.AllAreas))
             ForceAppearAt(hit.position, false, true);
@@ -110,19 +133,22 @@ public class GhostAI : MonoBehaviour
 
     public void StunAndBanish(float stunDuration, float banishDuration)
     {
-        if (isVanished || isStunned) return;
+        if (isDefeated || isVanished || isStunned) return;
         isStunned = true;
         chasing = false;
         isStalkEncounter = false;
+        isExposedToLight = false;
         stunTimer = stunDuration;
         pendingBanishDuration = banishDuration;
+        if (ghostCollider != null) ghostCollider.enabled = false;
         if (agent != null && agent.enabled && agent.isOnNavMesh)
             agent.isStopped = true;
     }
 
     private void Update()
     {
-        if (player == null || jumpscareTriggered) return;
+        if (isDefeated || player == null || jumpscareTriggered) return;
+
         if (NightShiftGameManager.Instance != null && NightShiftGameManager.Instance.IsGameplayBlocked)
         {
             if (agent != null && agent.enabled && agent.isOnNavMesh)
@@ -135,6 +161,9 @@ public class GhostAI : MonoBehaviour
 
         UpdateFloatingVisual();
         UpdateAtmosphericAudio();
+
+        UpdateFlashlightExposure();
+        if (isDefeated) return;
 
         if (isStalkEncounter)
         {
@@ -182,15 +211,131 @@ public class GhostAI : MonoBehaviour
         }
     }
 
+    private void UpdateFlashlightExposure()
+    {
+        if (reactionSoundCooldown > 0f)
+            reactionSoundCooldown -= Time.deltaTime;
+
+        isExposedToLight = IsIlluminatedByPlayerFlashlight();
+        if (!isExposedToLight)
+        {
+            if (flashlightExposure > 0f)
+                flashlightExposure = Mathf.Max(0f, flashlightExposure - flashlightRecoverRate * Time.deltaTime);
+
+            if (ghostGlowLight != null)
+                ghostGlowLight.intensity = baseGlowIntensity;
+            SetVisualsVisible(true);
+            return;
+        }
+
+        // Accumulate exposure while keeping movement and chase active.
+        flashlightExposure += Time.deltaTime;
+        float progress = Mathf.Clamp01(flashlightExposure / Mathf.Max(0.1f, flashlightDefeatDuration));
+
+        // Visual shake, recoil tilt, and flicker proportional to weakening progress.
+        if (visualRoot != null)
+        {
+            float shakeAmp = Mathf.Lerp(0.03f, 0.09f, progress);
+            Vector3 shake = Random.insideUnitSphere * shakeAmp;
+            visualRoot.localPosition += shake;
+            visualRoot.localRotation = Quaternion.Euler(-10f * progress, 0f, Mathf.Sin(Time.time * 28f) * 8f);
+        }
+
+        if (ghostGlowLight != null)
+        {
+            float flicker = Random.value > 0.35f ? 1.8f : 0.25f;
+            ghostGlowLight.intensity = baseGlowIntensity * flicker * (1f - progress * 0.5f);
+        }
+
+        // Subtle body flicker as the entity weakens (only while exposed).
+        if (progress > 0.35f && childRenderers != null)
+        {
+            bool showMesh = Random.value > (0.25f * progress);
+            foreach (Renderer r in childRenderers)
+            {
+                if (r != null) r.enabled = showMesh;
+            }
+        }
+
+        if (reactionSoundCooldown <= 0f)
+        {
+            reactionSoundCooldown = 0.85f;
+            AudioClip clip = flashlightReactionClip != null ? flashlightReactionClip : whisperClip;
+            if (audioSource != null && clip != null)
+            {
+                audioSource.pitch = Mathf.Lerp(1.05f, 1.35f, progress);
+                audioSource.PlayOneShot(clip, 0.8f);
+            }
+        }
+
+        if (flashlightExposure >= flashlightDefeatDuration)
+        {
+            DefeatGhost();
+        }
+    }
+
+    private bool IsIlluminatedByPlayerFlashlight()
+    {
+        if (playerController == null || !playerController.IsFlashlightOn)
+            return false;
+
+        Transform beamOrigin = playerController.FlashlightTransform;
+        if (beamOrigin == null) return false;
+
+        Vector3 ghostTarget = transform.position + Vector3.up * 1.15f;
+        Vector3 toGhost = ghostTarget - beamOrigin.position;
+        float dist = toGhost.magnitude;
+        if (dist > flashlightDetectionRange || dist < 0.01f)
+            return false;
+
+        float angle = Vector3.Angle(beamOrigin.forward, toGhost.normalized);
+        if (angle > flashlightBeamAngle)
+            return false;
+
+        if (Physics.Linecast(beamOrigin.position, ghostTarget, out RaycastHit hit, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+        {
+            return hit.transform == transform || hit.transform.IsChildOf(transform) || hit.transform == player;
+        }
+
+        return true;
+    }
+
+    private void DefeatGhost()
+    {
+        if (isDefeated) return;
+        isDefeated = true;
+        isExposedToLight = false;
+        chasing = false;
+        isStalkEncounter = false;
+
+        AudioClip clip = defeatClip != null ? defeatClip : (jumpscareClip != null ? jumpscareClip : whisperClip);
+        if (clip != null)
+            AudioSource.PlayClipAtPoint(clip, transform.position, 0.9f);
+
+        SetVisualsVisible(false);
+        if (ghostCollider != null) ghostCollider.enabled = false;
+        if (agent != null && agent.enabled)
+        {
+            if (agent.isOnNavMesh) agent.ResetPath();
+            agent.enabled = false;
+        }
+
+        if (NightShiftGameManager.Instance != null)
+        {
+            NightShiftGameManager.Instance.TriggerScreenFlash(new Color(0.85f, 0.95f, 1f, 0.35f), 0.35f);
+            NightShiftGameManager.Instance.ShowTemporaryMessage("THE ENTITY HAS BEEN BANISHED", 5.0f);
+        }
+
+        enabled = false;
+    }
+
     private bool HandleStunState()
     {
         if (!isStunned) return false;
 
         stunTimer -= Time.deltaTime;
         if (visualRoot != null)
-        {
             visualRoot.localPosition = visualBaseLocalPos + Random.insideUnitSphere * 0.05f;
-        }
 
         if (stunTimer <= 0f)
         {
@@ -202,7 +347,6 @@ public class GhostAI : MonoBehaviour
 
     private void HandleStalkEncounter()
     {
-        // Face player silently
         Vector3 dir = player.position - transform.position;
         dir.y = 0f;
         if (dir.sqrMagnitude > 0.01f)
@@ -257,6 +401,7 @@ public class GhostAI : MonoBehaviour
         isVanished = true;
         reappearTimer = duration;
         SetVisualsVisible(false);
+        if (ghostCollider != null) ghostCollider.enabled = false;
         if (agent != null && agent.enabled && agent.isOnNavMesh)
             agent.ResetPath();
     }

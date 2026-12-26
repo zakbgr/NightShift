@@ -35,6 +35,7 @@ public class SimpleFPSController : MonoBehaviour
 
     public bool IsRunning { get; private set; }
     public bool IsFlashlightOn => flashlight != null && flashlight.enabled;
+    public Transform FlashlightTransform => flashlight != null ? flashlight.transform : cameraPivot;
 
     private void Awake()
     {

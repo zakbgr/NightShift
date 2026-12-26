@@ -43,7 +43,7 @@ public class GhostWake : MonoBehaviour
 
     public void WakeNow()
     {
-        if (activated) return;
+        if (activated || (ghostAI != null && ghostAI.IsDefeated)) return;
         activated = true;
         SetGhostActive(true);
 
